@@ -608,10 +608,7 @@ export async function renderDesignDetail(id) {
     const dims = await getImageDimensions(file).catch(() => null);
     let uploaded;
     try {
-      // Design files (not mockups) go to Google Drive instead of Supabase Storage —
-      // these tend to be large print-ready exports and were the main driver of
-      // Supabase's storage/egress quota getting exceeded.
-      uploaded = await uploadFileToDrive(file);
+      uploaded = await uploadFileToDrive(file, 'design');
     } catch (err) {
       toast(`Lỗi upload file: ${err.message}`);
       return;
@@ -657,7 +654,7 @@ export async function renderDesignDetail(id) {
     const dims = await getImageDimensions(file).catch(() => null);
     let uploaded;
     try {
-      uploaded = await uploadFileToDrive(file);
+      uploaded = await uploadFileToDrive(file, 'mockup');
     } catch (err) {
       toast(`Lỗi upload ảnh: ${err.message}`);
       return;
@@ -684,7 +681,7 @@ export async function renderDesignDetail(id) {
     const dims = await getImageDimensions(file).catch(() => null);
     let uploaded;
     try {
-      uploaded = await uploadFileToDrive(file);
+      uploaded = await uploadFileToDrive(file, 'mockup');
     } catch (err) {
       toast(`Lỗi upload ảnh: ${err.message}`);
       return;

@@ -5,6 +5,61 @@ import { api } from './api.js';
 // chỉ là nơi file sẽ được lưu vào.
 const DRIVE_FOLDER_ID = '1-G0dGt0B9YFCkSFTrMJxV1FeGFFIZV31';
 
+// File được chia vào hai thư mục con của thư mục trên: mockup do seller up lên
+// và file thiết kế do designer up lên.
+const SUBFOLDERS = { mockup: 'Mockup', design: 'Design Files' };
+const FOLDER_MIME = 'application/vnd.google-apps.folder';
+const FOLDER_CACHE_KEY = 'qkp_drive_folders';
+const folderPromises = {};
+
+function readFolderCache() {
+  try { return JSON.parse(localStorage.getItem(FOLDER_CACHE_KEY)) || {}; } catch { return {}; }
+}
+function writeFolderCache(kind, id) {
+  try {
+    const cache = readFolderCache();
+    if (id) cache[kind] = id; else delete cache[kind];
+    localStorage.setItem(FOLDER_CACHE_KEY, JSON.stringify(cache));
+  } catch { /* không lưu được thì lần sau tìm lại */ }
+}
+
+// Tìm thư mục con theo tên; chưa có thì tạo. Nếu hai người cùng tạo một lúc thành
+// hai thư mục trùng tên, ai cũng chọn cái được tạo sớm nhất nên vẫn dồn về một chỗ.
+async function findOrCreateFolder(kind, accessToken) {
+  const name = SUBFOLDERS[kind];
+  const headers = { Authorization: `Bearer ${accessToken}` };
+  const find = async () => {
+    const q = `'${DRIVE_FOLDER_ID}' in parents and name = '${name}' and mimeType = '${FOLDER_MIME}' and trashed = false`;
+    const res = await fetch(
+      `https://www.googleapis.com/drive/v3/files?q=${encodeURIComponent(q)}&orderBy=createdTime&pageSize=1&fields=files(id)`,
+      { headers },
+    );
+    if (!res.ok) throw new Error(`Lỗi tìm thư mục "${name}" trên Drive: ${await res.text()}`);
+    return (await res.json()).files?.[0]?.id || null;
+  };
+  const existing = await find();
+  if (existing) return existing;
+  const res = await fetch('https://www.googleapis.com/drive/v3/files?fields=id', {
+    method: 'POST',
+    headers: { ...headers, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name, mimeType: FOLDER_MIME, parents: [DRIVE_FOLDER_ID] }),
+  });
+  if (!res.ok) throw new Error(`Lỗi tạo thư mục "${name}" trên Drive: ${await res.text()}`);
+  const created = (await res.json()).id;
+  return (await find()) || created;
+}
+
+function getFolderId(kind, accessToken) {
+  const cached = readFolderCache()[kind];
+  if (cached) return Promise.resolve(cached);
+  if (!folderPromises[kind]) {
+    folderPromises[kind] = findOrCreateFolder(kind, accessToken)
+      .then((id) => { writeFolderCache(kind, id); return id; })
+      .finally(() => { delete folderPromises[kind]; });
+  }
+  return folderPromises[kind];
+}
+
 let cachedToken = null;
 let cachedExpiry = 0;
 
@@ -18,22 +73,32 @@ async function getAccessToken() {
   return cachedToken;
 }
 
-// Uploads a File straight to the shared Google Drive folder, then makes it
+// Uploads a File straight to the Google Drive subfolder for its kind
+// ('mockup' or 'design'), then makes it
 // viewable by anyone with the link (matching how the old Supabase Storage
 // public bucket worked) so the rest of the app can keep treating the result
 // as just "a URL" for preview/download/share.
-export async function uploadFileToDrive(file) {
+export async function uploadFileToDrive(file, kind) {
+  if (!SUBFOLDERS[kind]) throw new Error(`Loại file không hợp lệ: ${kind}`);
   const accessToken = await getAccessToken();
 
-  const metadata = { name: file.name, parents: [DRIVE_FOLDER_ID] };
-  const form = new FormData();
-  form.append('metadata', new Blob([JSON.stringify(metadata)], { type: 'application/json' }));
-  form.append('file', file);
+  const send = async () => {
+    const metadata = { name: file.name, parents: [await getFolderId(kind, accessToken)] };
+    const form = new FormData();
+    form.append('metadata', new Blob([JSON.stringify(metadata)], { type: 'application/json' }));
+    form.append('file', file);
+    return fetch(
+      'https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,name,webViewLink',
+      { method: 'POST', headers: { Authorization: `Bearer ${accessToken}` }, body: form },
+    );
+  };
 
-  const uploadRes = await fetch(
-    'https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,name,webViewLink',
-    { method: 'POST', headers: { Authorization: `Bearer ${accessToken}` }, body: form },
-  );
+  let uploadRes = await send();
+  if (uploadRes.status === 404) {
+    // Thư mục đã nhớ bị xoá trên Drive: quên nó đi, tìm/tạo lại rồi thử lần nữa.
+    writeFolderCache(kind, null);
+    uploadRes = await send();
+  }
   if (!uploadRes.ok) throw new Error(`Lỗi upload lên Drive: ${await uploadRes.text()}`);
   const uploaded = await uploadRes.json();
 
@@ -55,4 +120,69 @@ export async function uploadFileToDrive(file) {
     viewUrl: uploaded.webViewLink,
     provider: 'drive',
   };
+}
+
+// ---- Sắp xếp file cũ (trang Admin "Sắp xếp Drive") ----
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+// Gọi Drive, tự thử lại khi bị giới hạn tốc độ hoặc Google lỗi tạm thời.
+async function driveFetch(url, options = {}) {
+  for (let attempt = 0; ; attempt++) {
+    const accessToken = await getAccessToken();
+    const res = await fetch(url, { ...options, headers: { ...options.headers, Authorization: `Bearer ${accessToken}` } });
+    if (res.ok) return res;
+    const text = await res.text();
+    const retryable = res.status === 429 || res.status >= 500 || (res.status === 403 && /rateLimit/i.test(text));
+    if (!retryable || attempt >= 5) {
+      const error = new Error(`Drive trả lỗi ${res.status}: ${text.slice(0, 200)}`);
+      error.status = res.status;
+      throw error;
+    }
+    await sleep(1000 * 2 ** attempt + Math.random() * 500);
+  }
+}
+
+// ID của mọi file (không tính thư mục) đang nằm trực tiếp trong thư mục gốc.
+export async function listFilesInRootFolder(onProgress) {
+  const ids = new Set();
+  let pageToken = '';
+  do {
+    const q = `'${DRIVE_FOLDER_ID}' in parents and mimeType != '${FOLDER_MIME}' and trashed = false`;
+    const url = `https://www.googleapis.com/drive/v3/files?q=${encodeURIComponent(q)}&pageSize=1000&fields=nextPageToken,files(id)`
+      + (pageToken ? `&pageToken=${encodeURIComponent(pageToken)}` : '');
+    const data = await (await driveFetch(url)).json();
+    for (const file of data.files || []) ids.add(file.id);
+    pageToken = data.nextPageToken || '';
+    onProgress?.(ids.size);
+  } while (pageToken);
+  return ids;
+}
+
+// Chuyển từng file { id, kind } từ thư mục gốc sang thư mục con của loại đó.
+// Chỉ đổi thư mục chứa file: ID và link của file giữ nguyên.
+export async function moveFilesToSubfolders(files, { onProgress, shouldStop } = {}) {
+  const accessToken = await getAccessToken();
+  const folders = {};
+  for (const kind of new Set(files.map((file) => file.kind))) folders[kind] = await getFolderId(kind, accessToken);
+
+  const result = { moved: 0, failed: [] };
+  let next = 0;
+  const worker = async () => {
+    while (next < files.length && !shouldStop?.()) {
+      const file = files[next++];
+      try {
+        await driveFetch(
+          `https://www.googleapis.com/drive/v3/files/${file.id}?addParents=${folders[file.kind]}&removeParents=${DRIVE_FOLDER_ID}&fields=id`,
+          { method: 'PATCH' },
+        );
+        result.moved++;
+      } catch (err) {
+        result.failed.push({ ...file, error: err.message });
+      }
+      onProgress?.(result);
+    }
+  };
+  await Promise.all(Array.from({ length: 4 }, worker));
+  return result;
 }

@@ -284,7 +284,7 @@ export async function openUploadDesignModal() {
     const dims = await getImageDimensions(file).catch(() => null);
     let uploaded;
     try {
-      uploaded = await uploadFileToDrive(file);
+      uploaded = await uploadFileToDrive(file, 'mockup');
     } catch (err) {
       toast(`Lỗi upload ảnh: ${err.message}`);
       return;
@@ -342,7 +342,7 @@ export async function openUploadDesignModal() {
       const dims = await getImageDimensions(file).catch(() => null);
       let uploaded;
       try {
-        uploaded = await uploadFileToDrive(file);
+        uploaded = await uploadFileToDrive(file, 'mockup');
       } catch (err) {
         toast(`Lỗi upload ảnh: ${err.message}`);
         continue;

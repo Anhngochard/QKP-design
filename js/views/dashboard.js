@@ -1,7 +1,7 @@
 import { DB } from '../lib/db.js';
 import { STATUS_FLOW } from '../lib/seed.js';
 import { fmtDate, escapeHtml, toast, pastelColorFor, fileOpenUrl } from '../lib/utils.js';
-import { navigate } from '../lib/router.js';
+import { navigate, linkTo } from '../lib/router.js';
 import { thumbUrl } from '../lib/imageTransform.js';
 
 export async function renderDashboard() {
@@ -153,7 +153,7 @@ export async function renderDashboard() {
   `;
 
   root.querySelectorAll('[data-goto]').forEach((row) => {
-    row.addEventListener('click', () => navigate(`/design/${row.dataset.goto}`));
+    linkTo(row, `/design/${row.dataset.goto}`);
   });
   root.querySelectorAll('[data-thumb-link]').forEach((a) => {
     a.addEventListener('click', (e) => e.stopPropagation());

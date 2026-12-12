@@ -12,6 +12,24 @@ export function navigate(path) {
   window.location.hash = path;
 }
 
+// Gắn vào một dòng/thẻ bấm được: bấm thường thì mở tại chỗ; giữ Command (Mac),
+// Ctrl (Windows) hoặc Shift khi bấm, hoặc bấm chuột giữa, thì mở ở tab mới.
+export function linkTo(el, path) {
+  const open = (e) => {
+    if (e.metaKey || e.ctrlKey || e.shiftKey || e.button === 1) {
+      e.preventDefault();
+      window.getSelection()?.removeAllRanges(); // Shift+bấm hay bôi đen chữ
+      window.open(`${window.location.pathname}${window.location.search}#${path}`, '_blank');
+    } else {
+      navigate(path);
+    }
+  };
+  el.addEventListener('click', open);
+  el.addEventListener('auxclick', (e) => { if (e.button === 1 && !e.target.closest('a, select, button, input')) open(e); });
+  // Chặn chế độ cuộn tự động của chuột giữa trên Windows.
+  el.addEventListener('mousedown', (e) => { if (e.button === 1) e.preventDefault(); });
+}
+
 async function resolve() {
   const hash = window.location.hash.replace(/^#/, '') || '/dashboard';
   const [pathPart, queryPart] = hash.split('?');

@@ -281,7 +281,7 @@ export async function openUploadDesignModal() {
       URL.revokeObjectURL(localUrl);
     } catch { /* not an image */ }
 
-    const dims = await getImageDimensions(file).catch(() => null);
+    const dimsPromise = getImageDimensions(file).catch(() => null); // chạy song song với upload
     let uploaded;
     try {
       uploaded = await uploadFileToDrive(file, 'mockup');
@@ -292,7 +292,7 @@ export async function openUploadDesignModal() {
 
     const slot = {
       dataUrl: uploaded.url, path: uploaded.id, provider: 'drive', viewUrl: uploaded.viewUrl,
-      hash, name: file.name, type: file.type, size: file.size, width: dims?.width, height: dims?.height,
+      hash, name: file.name, type: file.type, size: file.size, width: (await dimsPromise)?.width, height: (await dimsPromise)?.height,
     };
     if (side === 'front') mockupFront = slot; else mockupBack = slot;
     rerenderSlots();
@@ -339,7 +339,7 @@ export async function openUploadDesignModal() {
     const files = Array.from(fileList || []);
     const labels = ['Close-up', 'Lifestyle', 'Detail', 'Other'];
     for (const file of files) {
-      const dims = await getImageDimensions(file).catch(() => null);
+      const dimsPromise = getImageDimensions(file).catch(() => null); // chạy song song với upload
       let uploaded;
       try {
         uploaded = await uploadFileToDrive(file, 'mockup');
@@ -350,7 +350,7 @@ export async function openUploadDesignModal() {
       mockupExtra.push({
         id: uid(), label: labels[mockupExtra.length] || `Image ${mockupExtra.length + 1}`,
         dataUrl: uploaded.url, path: uploaded.id, provider: 'drive', viewUrl: uploaded.viewUrl,
-        name: file.name, type: file.type, size: file.size, width: dims?.width, height: dims?.height,
+        name: file.name, type: file.type, size: file.size, width: (await dimsPromise)?.width, height: (await dimsPromise)?.height,
       });
     }
     rerenderExtra();

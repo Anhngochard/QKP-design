@@ -544,3 +544,15 @@ select.field, .filters select {
   background: #1f1d2b; color: #fff; font-size: 13.5px;
   box-shadow: 0 8px 30px rgba(0, 0, 0, .25);
 }
+
+/* Khung tiến độ upload (xem progressRow trong googleDrive.js) */
+#upload-progress {
+  position: fixed; right: 20px; bottom: 20px; z-index: 900; width: 300px;
+  display: flex; flex-direction: column; gap: 10px;
+  padding: 14px 16px; border-radius: 12px; background: #fff;
+  border: 1px solid var(--border); box-shadow: 0 8px 30px rgba(0, 0, 0, .15);
+}
+.upload-name { font-size: 12.5px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.upload-bar { height: 6px; margin: 6px 0 4px; border-radius: 3px; background: #ecebf5; overflow: hidden; }
+.upload-bar > div { height: 100%; width: 0; background: var(--purple); transition: width .2s; }
+.upload-state { font-size: 11.5px; color: var(--text-muted); }

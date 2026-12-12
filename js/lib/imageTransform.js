@@ -3,7 +3,18 @@
 // (which can be tens of MB for print-ready exports). Falls back to the original URL
 // untouched for anything that isn't a Supabase "object/public" URL (old seed data:
 // URIs, non-Supabase links, etc).
+// Ảnh vừa upload trong tab này: link Drive -> link tới file ngay trên máy. Dùng để
+// hiện ảnh tức thì thay vì chờ Drive tạo ảnh xem trước. Chỉ sống trong tab hiện tại.
+const localPreviews = new Map();
+const LOCAL_PREVIEW_MAX_BYTES = 15 * 1024 * 1024; // ảnh lớn hơn thì vẽ lại sẽ giật
+
+export function setLocalPreview(url, file) {
+  if (!file?.type?.startsWith('image/') || file.size > LOCAL_PREVIEW_MAX_BYTES) return;
+  localPreviews.set(url, URL.createObjectURL(file));
+}
+
 export function thumbUrl(url, { width = 200, height = 200, quality = 60 } = {}) {
+  if (localPreviews.has(url)) return localPreviews.get(url);
   if (!url || !url.includes('/storage/v1/object/public/')) return url;
   const base = url.replace('/storage/v1/object/public/', '/storage/v1/render/image/public/');
   const sep = base.includes('?') ? '&' : '?';

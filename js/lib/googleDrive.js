@@ -1,4 +1,5 @@
 import { api } from './api.js';
+import { setLocalPreview } from './imageTransform.js';
 
 // ID thư mục "QKP Design Files" trên Drive cá nhân của người dùng đã Authorize
 // qua OAuth (xem driveToken trong worker/src/index.js). Không phải thông tin bí mật —
@@ -73,53 +74,106 @@ async function getAccessToken() {
   return cachedToken;
 }
 
+// ---- Khung tiến độ upload (góc dưới bên phải) ----
+// Trước đây lúc upload màn hình không hiện gì nên trông như app bị đơ.
+
+function progressRow(file) {
+  let panel = document.getElementById('upload-progress');
+  if (!panel) {
+    panel = document.createElement('div');
+    panel.id = 'upload-progress';
+    document.body.appendChild(panel);
+  }
+  const row = document.createElement('div');
+  row.className = 'upload-row';
+  row.innerHTML = '<div class="upload-name"></div><div class="upload-bar"><div></div></div><div class="upload-state"></div>';
+  row.querySelector('.upload-name').textContent = file.name;
+  panel.appendChild(row);
+  const state = row.querySelector('.upload-state');
+  const bar = row.querySelector('.upload-bar > div');
+  return {
+    set(fraction) {
+      const percent = Math.round(fraction * 100);
+      bar.style.width = `${percent}%`;
+      state.textContent = percent >= 100 ? 'Đang hoàn tất…' : `Đang tải lên… ${percent}%`;
+    },
+    done() {
+      row.remove();
+      if (!panel.children.length) panel.remove();
+    },
+  };
+}
+
+// Gửi file bằng XMLHttpRequest vì fetch không báo được đã gửi bao nhiêu phần trăm.
+function sendWithProgress(url, accessToken, form, onProgress) {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', url);
+    xhr.setRequestHeader('Authorization', `Bearer ${accessToken}`);
+    xhr.upload.onprogress = (e) => { if (e.lengthComputable) onProgress(e.loaded / e.total); };
+    xhr.onload = () => resolve({ ok: xhr.status >= 200 && xhr.status < 300, status: xhr.status, text: xhr.responseText });
+    xhr.onerror = () => reject(new Error('Mất kết nối khi đang tải file lên Drive.'));
+    xhr.send(form);
+  });
+}
+
 // Uploads a File straight to the Google Drive subfolder for its kind
-// ('mockup' or 'design'), then makes it
-// viewable by anyone with the link (matching how the old Supabase Storage
-// public bucket worked) so the rest of the app can keep treating the result
-// as just "a URL" for preview/download/share.
+// ('mockup' or 'design'), then makes it viewable by anyone with the link so the
+// rest of the app can keep treating the result as just "a URL".
 export async function uploadFileToDrive(file, kind) {
   if (!SUBFOLDERS[kind]) throw new Error(`Loại file không hợp lệ: ${kind}`);
-  const accessToken = await getAccessToken();
+  const progress = progressRow(file);
+  progress.set(0);
+  try {
+    const accessToken = await getAccessToken();
 
-  const send = async () => {
-    const metadata = { name: file.name, parents: [await getFolderId(kind, accessToken)] };
-    const form = new FormData();
-    form.append('metadata', new Blob([JSON.stringify(metadata)], { type: 'application/json' }));
-    form.append('file', file);
-    return fetch(
-      'https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,name,webViewLink',
-      { method: 'POST', headers: { Authorization: `Bearer ${accessToken}` }, body: form },
-    );
-  };
+    const send = async () => {
+      const metadata = { name: file.name, parents: [await getFolderId(kind, accessToken)] };
+      const form = new FormData();
+      form.append('metadata', new Blob([JSON.stringify(metadata)], { type: 'application/json' }));
+      form.append('file', file);
+      return sendWithProgress(
+        'https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,name,webViewLink',
+        accessToken, form, (fraction) => progress.set(fraction),
+      );
+    };
 
-  let uploadRes = await send();
-  if (uploadRes.status === 404) {
-    // Thư mục đã nhớ bị xoá trên Drive: quên nó đi, tìm/tạo lại rồi thử lần nữa.
-    writeFolderCache(kind, null);
-    uploadRes = await send();
-  }
-  if (!uploadRes.ok) throw new Error(`Lỗi upload lên Drive: ${await uploadRes.text()}`);
-  const uploaded = await uploadRes.json();
+    let uploadRes = await send();
+    if (uploadRes.status === 404) {
+      // Thư mục đã nhớ bị xoá trên Drive: quên nó đi, tìm/tạo lại rồi thử lần nữa.
+      writeFolderCache(kind, null);
+      uploadRes = await send();
+    }
+    if (!uploadRes.ok) throw new Error(`Lỗi upload lên Drive: ${uploadRes.text}`);
+    const uploaded = JSON.parse(uploadRes.text);
+    progress.set(1);
 
-  const permRes = await fetch(`https://www.googleapis.com/drive/v3/files/${uploaded.id}/permissions`, {
-    method: 'POST',
-    headers: { Authorization: `Bearer ${accessToken}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ role: 'reader', type: 'anyone' }),
-  });
-  if (!permRes.ok) throw new Error(`Lỗi chia sẻ file trên Drive: ${await permRes.text()}`);
+    const permRes = await fetch(`https://www.googleapis.com/drive/v3/files/${uploaded.id}/permissions`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${accessToken}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ role: 'reader', type: 'anyone' }),
+    });
+    if (!permRes.ok) throw new Error(`Lỗi chia sẻ file trên Drive: ${await permRes.text()}`);
 
-  return {
-    id: uploaded.id,
-    name: uploaded.name,
     // Dùng cho <img src>: "uc?export=view" bị Google chặn/redirect thất thường khi
     // hotlink (ảnh không hiện, hoặc ra trang cảnh báo virus-scan). "thumbnail" là
     // endpoint Google dùng để nhúng ảnh (Google Sites/Classroom...), ổn định hơn nhiều.
-    url: `https://drive.google.com/thumbnail?id=${uploaded.id}&sz=w1000`,
-    // Trang xem trước chuẩn của Drive — có nút Download riêng, luôn đúng tên file gốc.
-    viewUrl: uploaded.webViewLink,
-    provider: 'drive',
-  };
+    const url = `https://drive.google.com/thumbnail?id=${uploaded.id}&sz=w1000`;
+    // Drive cần vài giây mới tạo xong ảnh xem trước cho file vừa up, nên trong lúc
+    // đó ảnh hiện trắng. Tab này đã có sẵn file, cho nó hiện luôn từ máy.
+    setLocalPreview(url, file);
+
+    return {
+      id: uploaded.id,
+      name: uploaded.name,
+      url,
+      // Trang xem trước chuẩn của Drive — có nút Download riêng, luôn đúng tên file gốc.
+      viewUrl: uploaded.webViewLink,
+      provider: 'drive',
+    };
+  } finally {
+    progress.done();
+  }
 }
 
 // ---- Sắp xếp file cũ (trang Admin "Sắp xếp Drive") ----

@@ -605,7 +605,7 @@ export async function renderDesignDetail(id) {
   async function handleDesignFile(side, file) {
     if (!file) return;
     if (file.size > 100 * 1024 * 1024) { toast(`File "${file.name}" vượt quá 100MB.`); return; }
-    const dims = await getImageDimensions(file).catch(() => null);
+    const dimsPromise = getImageDimensions(file).catch(() => null); // chạy song song với upload
     let uploaded;
     try {
       uploaded = await uploadFileToDrive(file, 'design');
@@ -616,7 +616,7 @@ export async function renderDesignDetail(id) {
     const slot = {
       id: uid(), name: file.name, size: file.size, type: file.type, dataUrl: uploaded.url, path: uploaded.id,
       provider: 'drive', viewUrl: uploaded.viewUrl,
-      width: dims?.width, height: dims?.height, uploadedAt: Date.now(),
+      width: (await dimsPromise)?.width, height: (await dimsPromise)?.height, uploadedAt: Date.now(),
     };
     let label;
     if (side === 'front') { design.designFileFront = slot; label = 'Front'; }
@@ -651,7 +651,7 @@ export async function renderDesignDetail(id) {
   async function handleMockupFrontBack(side, file) {
     if (!file) return;
     if (file.size > 100 * 1024 * 1024) { toast(`File "${file.name}" vượt quá 100MB.`); return; }
-    const dims = await getImageDimensions(file).catch(() => null);
+    const dimsPromise = getImageDimensions(file).catch(() => null); // chạy song song với upload
     let uploaded;
     try {
       uploaded = await uploadFileToDrive(file, 'mockup');
@@ -661,7 +661,7 @@ export async function renderDesignDetail(id) {
     }
     const slot = {
       id: uid(), name: file.name, type: file.type, size: file.size, dataUrl: uploaded.url, path: uploaded.id,
-      provider: 'drive', viewUrl: uploaded.viewUrl, width: dims?.width, height: dims?.height,
+      provider: 'drive', viewUrl: uploaded.viewUrl, width: (await dimsPromise)?.width, height: (await dimsPromise)?.height,
     };
     if (side === 'front') design.mockupFront = slot; else design.mockupBack = slot;
     try {
@@ -678,7 +678,7 @@ export async function renderDesignDetail(id) {
   async function handleMockupExtra(file) {
     if (!file) return;
     if (file.size > 100 * 1024 * 1024) { toast(`File "${file.name}" vượt quá 100MB.`); return; }
-    const dims = await getImageDimensions(file).catch(() => null);
+    const dimsPromise = getImageDimensions(file).catch(() => null); // chạy song song với upload
     let uploaded;
     try {
       uploaded = await uploadFileToDrive(file, 'mockup');
@@ -689,7 +689,7 @@ export async function renderDesignDetail(id) {
     design.mockupExtra = design.mockupExtra || [];
     design.mockupExtra.push({
       id: uid(), name: file.name, type: file.type, size: file.size, dataUrl: uploaded.url, path: uploaded.id,
-      provider: 'drive', viewUrl: uploaded.viewUrl, width: dims?.width, height: dims?.height,
+      provider: 'drive', viewUrl: uploaded.viewUrl, width: (await dimsPromise)?.width, height: (await dimsPromise)?.height,
     });
     try {
       await persist(`Added mockup image #${design.mockupExtra.length}: ${file.name}`);

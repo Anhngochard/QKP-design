@@ -290,7 +290,21 @@ export async function renderDesignList(query = {}, opts = {}) {
       });
     });
 
-    document.getElementById('f-q').addEventListener('input', (e) => { state.q = e.target.value; state.page = 1; draw(); });
+    // draw() dựng lại cả trang, kể cả ô tìm kiếm, nên phải đặt lại con trỏ vào ô mới.
+    // Đang gõ dở một chữ có dấu (bộ gõ tiếng Việt) thì chờ gõ xong mới vẽ lại.
+    const searchInput = document.getElementById('f-q');
+    const onSearch = (e) => {
+      if (e.isComposing) return;
+      const { selectionStart, selectionEnd } = e.target;
+      state.q = e.target.value;
+      state.page = 1;
+      draw();
+      const next = document.getElementById('f-q');
+      next.focus();
+      next.setSelectionRange(selectionStart, selectionEnd);
+    };
+    searchInput.addEventListener('input', onSearch);
+    searchInput.addEventListener('compositionend', onSearch);
     document.getElementById('f-status').addEventListener('change', (e) => { state.status = e.target.value; state.page = 1; draw(); });
     document.getElementById('f-seller').addEventListener('change', (e) => { state.seller = e.target.value; state.page = 1; draw(); });
     document.getElementById('f-designer').addEventListener('change', (e) => { state.designer = e.target.value; state.page = 1; draw(); });

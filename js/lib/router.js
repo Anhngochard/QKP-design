@@ -19,7 +19,11 @@ export function linkTo(el, path) {
     if (e.metaKey || e.ctrlKey || e.shiftKey || e.button === 1) {
       e.preventDefault();
       window.getSelection()?.removeAllRanges(); // Shift+bấm hay bôi đen chữ
-      window.open(`${window.location.pathname}${window.location.search}#${path}`, '_blank');
+      // Mở sau khi cú bấm kết thúc: nếu mở ngay, trình duyệt nhìn phím đang giữ rồi
+      // tự quyết (Shift thành cửa sổ riêng, Command thành tab ẩn phía sau). Mở trễ
+      // một nhịp thì luôn ra một tab mới ngay cạnh tab đang dùng và chuyển sang đó.
+      const url = `${window.location.pathname}${window.location.search}#${path}`;
+      setTimeout(() => window.open(url, '_blank'), 0);
     } else {
       navigate(path);
     }

@@ -29,6 +29,17 @@ export function escapeHtml(str) {
   }[c]));
 }
 
+// Như escapeHtml, nhưng link http(s) trong đoạn chữ thành link bấm được (mở tab mới).
+// Dấu câu dính ở cuối link (". , ) ...") không tính vào link.
+export function linkify(str) {
+  return String(str ?? '').split(/(https?:\/\/[^\s<>"']+)/g).map((part, i) => {
+    if (i % 2 === 0) return escapeHtml(part);
+    const tail = /[.,;:!?)\]}]+$/.exec(part)?.[0] || '';
+    const url = tail ? part.slice(0, -tail.length) : part;
+    return `<a class="note-link" href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer" onclick="event.stopPropagation()">${escapeHtml(url)}</a>${escapeHtml(tail)}`;
+  }).join('');
+}
+
 export function fmtBytes(bytes) {
   if (!bytes) return '0 B';
   const units = ['B', 'KB', 'MB', 'GB'];

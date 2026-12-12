@@ -1,6 +1,6 @@
 import { DB, uid } from '../lib/db.js';
 import { STATUS_FLOW, PRIORITIES } from '../lib/seed.js';
-import { fmtDate, fmtDateTime, escapeHtml, fmtBytes, toast, toDateInputValue, getImageDimensions, copyToClipboard, downloadFile, fileOpenUrl } from '../lib/utils.js';
+import { fmtDate, fmtDateTime, escapeHtml, linkify, fmtBytes, toast, toDateInputValue, getImageDimensions, copyToClipboard, downloadFile, fileOpenUrl } from '../lib/utils.js';
 import { navigate } from '../lib/router.js';
 import { openModal, closeModal } from '../lib/modal.js';
 import { uploadFileToDrive } from '../lib/googleDrive.js';
@@ -230,7 +230,7 @@ export async function renderDesignDetail(id) {
                     <span class="muted" id="save-notes-status" style="font-size:12px"></span>
                   </div>
                 ` : `
-                  <div style="white-space:pre-wrap;font-size:13px;border:1px solid var(--border);border-radius:8px;padding:10px 12px;background:#fafafc;min-height:20px">${design.designerNotes ? escapeHtml(design.designerNotes) : '<span class="muted">Chưa có ghi chú.</span>'}</div>
+                  <div style="white-space:pre-wrap;font-size:13px;border:1px solid var(--border);border-radius:8px;padding:10px 12px;background:#fafafc;min-height:20px">${design.designerNotes ? linkify(design.designerNotes) : '<span class="muted">Chưa có ghi chú.</span>'}</div>
                   <button class="edit-link" id="edit-notes" style="margin-top:6px;background:none;border:none;cursor:pointer;padding:0" type="button">✏️ ${design.designerNotes ? 'Sửa ghi chú' : '+ Thêm ghi chú'}</button>
                 `}
               </div>
@@ -271,7 +271,7 @@ export async function renderDesignDetail(id) {
                     <span class="muted" id="save-seller-notes-status" style="font-size:12px"></span>
                   </div>
                 ` : `
-                  <div style="white-space:pre-wrap;font-size:13px;border:1px solid var(--border);border-radius:8px;padding:10px 12px;background:#fafafc;min-height:20px">${design.sellerNotes ? escapeHtml(design.sellerNotes) : '<span class="muted">Chưa có ghi chú.</span>'}</div>
+                  <div style="white-space:pre-wrap;font-size:13px;border:1px solid var(--border);border-radius:8px;padding:10px 12px;background:#fafafc;min-height:20px">${design.sellerNotes ? linkify(design.sellerNotes) : '<span class="muted">Chưa có ghi chú.</span>'}</div>
                   <button class="edit-link" id="edit-seller-notes" style="margin-top:6px;background:none;border:none;cursor:pointer;padding:0" type="button">✏️ ${design.sellerNotes ? 'Sửa ghi chú' : '+ Thêm ghi chú'}</button>
                 `}
               </div>

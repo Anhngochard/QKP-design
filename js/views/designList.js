@@ -1,6 +1,6 @@
 import { DB } from '../lib/db.js';
 import { STATUS_FLOW, PRIORITIES } from '../lib/seed.js';
-import { fmtDate, escapeHtml, toast, pastelColorFor, fileOpenUrl } from '../lib/utils.js';
+import { fmtDate, escapeHtml, linkify, toast, pastelColorFor, fileOpenUrl } from '../lib/utils.js';
 import { linkTo } from '../lib/router.js';
 import { thumbUrl } from '../lib/imageTransform.js';
 
@@ -192,7 +192,7 @@ export async function renderDesignList(query = {}, opts = {}) {
                 <td>${statusSelectHtml(d)}</td>
                 <td>${prioritySelectHtml(d)}</td>
                 <td>${fmtDate(d.createdAt)}</td>
-                <td><div class="seller-notes-cell boxed-cell">${d.sellerNotes ? escapeHtml(d.sellerNotes) : '<span class="muted">Chưa có ghi chú</span>'}</div></td>
+                <td><div class="seller-notes-cell boxed-cell">${d.sellerNotes ? linkify(d.sellerNotes) : '<span class="muted">Chưa có ghi chú</span>'}</div></td>
               </tr>
             `;
             }).join('')}

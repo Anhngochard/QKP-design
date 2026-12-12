@@ -130,7 +130,36 @@ async function boot() {
   }
 }
 
+// Trang này mở cả ngày không tải lại, nên bản cập nhật mới đẩy lên sẽ không tới
+// người dùng. GitHub Pages đặt Last-Modified của index.html bằng giờ triển khai,
+// nên giờ đó đổi nghĩa là có bản mới: hiện thanh báo kèm nút tải lại.
+function watchForUpdates() {
+  let loadedVersion = null;
+  let lastCheck = 0;
+  const check = async () => {
+    if (document.hidden || Date.now() - lastCheck < 60_000 || document.getElementById('update-banner')) return;
+    lastCheck = Date.now();
+    try {
+      const res = await fetch(`index.html?v=${Date.now()}`, { method: 'HEAD', cache: 'no-store' });
+      const version = res.ok && res.headers.get('last-modified');
+      if (!version) return;
+      if (!loadedVersion) { loadedVersion = version; return; }
+      if (version === loadedVersion) return;
+      const banner = document.createElement('div');
+      banner.id = 'update-banner';
+      banner.innerHTML = 'App vừa có bản cập nhật. <button type="button" class="btn btn-primary">Tải lại</button>';
+      banner.querySelector('button').addEventListener('click', () => window.location.reload());
+      document.body.appendChild(banner);
+    } catch { /* mất mạng thì lần sau kiểm tra lại */ }
+  };
+  check();
+  setInterval(check, 5 * 60_000);
+  document.addEventListener('visibilitychange', check);
+  window.addEventListener('hashchange', check);
+}
+
 async function main() {
+  watchForUpdates();
   wireStaticUi();
   registerRoutes();
   await boot();

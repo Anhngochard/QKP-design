@@ -1,7 +1,7 @@
 import { DB } from '../lib/db.js';
 import { STATUS_FLOW } from '../lib/seed.js';
 import { fmtDate, escapeHtml, toast, pastelColorFor, fileOpenUrl } from '../lib/utils.js';
-import { navigate, linkTo } from '../lib/router.js';
+import { linkTo } from '../lib/router.js';
 import { thumbUrl } from '../lib/imageTransform.js';
 
 export async function renderDashboard() {
@@ -159,10 +159,10 @@ export async function renderDashboard() {
     a.addEventListener('click', (e) => e.stopPropagation());
   });
   root.querySelectorAll('[data-goto-status]').forEach((card) => {
-    card.addEventListener('click', () => navigate(`/designs?status=${card.dataset.gotoStatus}`));
+    linkTo(card, `/designs?status=${card.dataset.gotoStatus}`);
   });
   root.querySelectorAll('[data-goto-designer]').forEach((card) => {
-    card.addEventListener('click', () => navigate(`/designs?designer=${card.dataset.gotoDesigner}`));
+    linkTo(card, `/designs?designer=${card.dataset.gotoDesigner}`);
   });
   root.querySelectorAll('[data-designer-select]').forEach((sel) => {
     sel.addEventListener('click', (e) => e.stopPropagation());

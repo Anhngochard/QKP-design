@@ -1,6 +1,6 @@
 import { DB } from './lib/db.js';
 import { STATUS_FLOW } from './lib/seed.js';
-import { route, startRouter, navigate, refresh } from './lib/router.js';
+import { route, startRouter, navigate, refresh, linkTo } from './lib/router.js';
 import { renderDashboard } from './views/dashboard.js';
 import { renderDesignList } from './views/designList.js';
 import { renderDesignDetail } from './views/designDetail.js';
@@ -67,7 +67,7 @@ function wireStaticUi() {
   document.getElementById('btn-upload-new').addEventListener('click', () => openUploadDesignModal());
   window.addEventListener('open-upload-modal', () => openUploadDesignModal());
   document.querySelectorAll('.nav-item[data-route]').forEach((el) => {
-    el.addEventListener('click', () => navigate(el.dataset.route));
+    linkTo(el, el.dataset.route);
   });
   window.addEventListener('designs-changed', updateSidebarCounts);
   window.addEventListener('hashchange', updateSidebarActive);

@@ -13,17 +13,24 @@ export function navigate(path) {
 }
 
 // Gắn vào một dòng/thẻ bấm được: bấm thường thì mở tại chỗ; giữ Command (Mac),
-// Ctrl (Windows) hoặc Shift khi bấm, hoặc bấm chuột giữa, thì mở ở tab mới.
+// Ctrl (Windows) hoặc Shift khi bấm, hoặc bấm chuột giữa, thì mở ở tab mới bên cạnh.
 export function linkTo(el, path) {
   const open = (e) => {
     if (e.metaKey || e.ctrlKey || e.shiftKey || e.button === 1) {
       e.preventDefault();
       window.getSelection()?.removeAllRanges(); // Shift+bấm hay bôi đen chữ
-      // Mở sau khi cú bấm kết thúc: nếu mở ngay, trình duyệt nhìn phím đang giữ rồi
-      // tự quyết (Shift thành cửa sổ riêng, Command thành tab ẩn phía sau). Mở trễ
-      // một nhịp thì luôn ra một tab mới ngay cạnh tab đang dùng và chuyển sang đó.
-      const url = `${window.location.pathname}${window.location.search}#${path}`;
-      setTimeout(() => window.open(url, '_blank'), 0);
+      // Mở thành tab nền ngay cạnh tab đang dùng, người dùng vẫn ở lại trang hiện tại.
+      // Chỉ trình duyệt mới mở được tab nền, và nó chỉ làm vậy khi một link thật được
+      // bấm kèm Command (Mac) / Ctrl (Windows). Nên ta bấm hộ một link tạm như thế.
+      const link = document.createElement('a');
+      link.href = `${window.location.pathname}${window.location.search}#${path}`;
+      const isMac = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
+      link.style.display = 'none';
+      document.body.appendChild(link);
+      link.dispatchEvent(new MouseEvent('click', {
+        view: window, bubbles: false, cancelable: true, metaKey: isMac, ctrlKey: !isMac,
+      }));
+      link.remove();
     } else {
       navigate(path);
     }

@@ -478,7 +478,9 @@ select.field, .filters select {
   position: relative; aspect-ratio: 1 / 1; background: #f4f4f6;
   display: flex; align-items: center; justify-content: center; overflow: hidden;
 }
-.asset-card .thumb-wrap a { display: block; width: 100%; height: 100%; }
+/* Chỉ link bọc ảnh mới phủ kín ô. Nút ⬇️ của file Drive cũng là thẻ <a>; nếu dính
+   luật này nó phình ra thành một mảng trắng che ảnh. */
+.asset-card .thumb-wrap a:not(.copy-icon-btn) { display: block; width: 100%; height: 100%; }
 .asset-card .thumb-wrap img { width: 100%; height: 100%; object-fit: cover; display: block; }
 /* Used instead of <img> for the design-file preview: a background-image div
    has no "Save image as…" / "Open image in new tab" entry in the browser's

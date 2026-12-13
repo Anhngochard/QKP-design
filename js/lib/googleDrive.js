@@ -161,7 +161,7 @@ export async function uploadFileToDrive(file, kind) {
     const url = `https://drive.google.com/thumbnail?id=${uploaded.id}&sz=w1000`;
     // Drive cần vài giây mới tạo xong ảnh xem trước cho file vừa up, nên trong lúc
     // đó ảnh hiện trắng. Tab này đã có sẵn file, cho nó hiện luôn từ máy.
-    setLocalPreview(url, file);
+    await setLocalPreview(url, file);
 
     return {
       id: uploaded.id,

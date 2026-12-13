@@ -6,11 +6,35 @@
 // Ảnh vừa upload trong tab này: link Drive -> link tới file ngay trên máy. Dùng để
 // hiện ảnh tức thì thay vì chờ Drive tạo ảnh xem trước. Chỉ sống trong tab hiện tại.
 const localPreviews = new Map();
-const LOCAL_PREVIEW_MAX_BYTES = 15 * 1024 * 1024; // ảnh lớn hơn thì vẽ lại sẽ giật
+const LOCAL_PREVIEW_MAX_BYTES = 60 * 1024 * 1024;
+const LOCAL_PREVIEW_MAX_SIDE = 1000; // cùng cỡ với ảnh xem trước của Drive (sz=w1000)
 
-export function setLocalPreview(url, file) {
+// Thu nhỏ ảnh trước khi dùng làm ảnh xem trước. Vẽ thẳng file gốc (ví dụ PNG
+// 4500x5100) làm ảnh nền khiến trình duyệt vẽ lỗi: ảnh bị cắt, phủ mảng trắng.
+async function makeSmallPreview(file) {
+  const bitmap = await createImageBitmap(file);
+  try {
+    const scale = Math.min(1, LOCAL_PREVIEW_MAX_SIDE / Math.max(bitmap.width, bitmap.height));
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+    canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+    const ctx = canvas.getContext('2d');
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    // PNG để giữ nền trong suốt của file design.
+    return await new Promise((resolve) => canvas.toBlob(resolve, 'image/png'));
+  } finally {
+    bitmap.close?.();
+  }
+}
+
+// Không tạo được ảnh thu nhỏ thì thôi: ảnh sẽ hiện từ Drive như bình thường.
+export async function setLocalPreview(url, file) {
   if (!file?.type?.startsWith('image/') || file.size > LOCAL_PREVIEW_MAX_BYTES) return;
-  localPreviews.set(url, URL.createObjectURL(file));
+  try {
+    const blob = await makeSmallPreview(file);
+    if (blob) localPreviews.set(url, URL.createObjectURL(blob));
+  } catch { /* định dạng trình duyệt không đọc được */ }
 }
 
 export function thumbUrl(url, { width = 200, height = 200, quality = 60 } = {}) {

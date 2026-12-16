@@ -414,7 +414,7 @@ const LIBRARY_FOLDER_NAME = 'Design Files';
 const DRIVE_FOLDER_MIME = 'application/vnd.google-apps.folder';
 const DRIVE_READ_SCOPE = 'https://www.googleapis.com/auth/drive.readonly'; // lần kết nối đầu chỉ xin quyền này
 const DRIVE_WRITE_SCOPE = 'https://www.googleapis.com/auth/drive';
-const LIBRARY_UPLOAD_ROLES = ['admin', 'designer'];
+const LIBRARY_UPLOAD_ROLES = ['admin', 'designer', 'seller'];
 const LIBRARY_UPLOAD_MAX_BYTES = 500 * 1024 * 1024;
 const DRIVE_ID = /^[\w-]{10,100}$/;
 const LIBRARY_MAX_DEPTH = 12;
@@ -558,7 +558,7 @@ async function libraryCanWrite(env) {
 // đưa địa chỉ phiên đó cho trình duyệt để nó gửi thẳng file lên Google. Địa chỉ này
 // chỉ dùng được cho file đó, không đọc hay sửa được gì khác trong Drive.
 async function libraryUploadStart(request, env, user) {
-  if (!LIBRARY_UPLOAD_ROLES.includes(user.role)) throw new HttpError(403, 'Chỉ Admin và Designer mới tải file lên thư viện được.');
+  if (!LIBRARY_UPLOAD_ROLES.includes(user.role)) throw new HttpError(403, 'Tài khoản này không được tải file lên thư viện.');
   if (!(await libraryCanWrite(env))) throw new HttpError(409, 'Chưa cấp quyền tải lên Google Drive.', 'DRIVE_WRITE_NOT_CONNECTED');
   const body = await readJson(request);
   const name = String(body.name || '').trim();

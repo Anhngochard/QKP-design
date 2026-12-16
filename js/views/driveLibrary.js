@@ -90,7 +90,7 @@ export async function renderDriveLibrary(folderId) {
   // Nút Tải lên luôn hiện với Admin và Designer. Nếu thư viện chưa có quyền ghi thì
   // bấm vào sẽ được hướng dẫn cấp quyền, thay vì không thấy nút đâu.
   const role = getCurrentProfile()?.role;
-  const mayUpload = role === 'admin' || role === 'designer';
+  const mayUpload = ['admin', 'designer', 'seller'].includes(role);
   root.innerHTML = `
     <div class="page-header">
       <div>

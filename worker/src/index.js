@@ -576,21 +576,36 @@ async function libraryUploadStart(request, env, user) {
   // Google chỉ cho trình duyệt gửi file tới phiên này nếu lúc mở phiên có ghi rõ
   // trang nào sẽ gửi (Origin).
   const origin = request.headers.get('Origin') || '';
-  const headers = {
-    Authorization: `Bearer ${await driveReadToken(env)}`,
-    'Content-Type': 'application/json; charset=UTF-8',
-    'X-Upload-Content-Type': mimeType,
-    'X-Upload-Content-Length': String(size),
+  const start = async () => {
+    const headers = {
+      Authorization: `Bearer ${await driveReadToken(env)}`,
+      'Content-Type': 'application/json; charset=UTF-8',
+      'X-Upload-Content-Type': mimeType,
+      'X-Upload-Content-Length': String(size),
+    };
+    if (origin) headers.Origin = origin;
+    return fetch('https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&fields=id,name', {
+      method: 'POST', headers, body: JSON.stringify({ name, parents: [folderId] }),
+    });
   };
-  if (origin) headers.Origin = origin;
-  const res = await fetch('https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&fields=id,name', {
-    method: 'POST', headers, body: JSON.stringify({ name, parents: [folderId] }),
-  });
+  let res = await start();
+  // Máy chủ này có thể còn giữ mã truy cập cấp từ lúc thư viện mới chỉ có quyền đọc
+  // (mỗi máy chủ Worker nhớ riêng). Bỏ mã cũ, xin mã mới rồi thử lại một lần.
+  if (res.status === 401 || res.status === 403) {
+    driveReadCache = null;
+    res = await start();
+  }
   const uploadUrl = res.headers.get('Location');
   if (!res.ok || !uploadUrl) {
-    console.error('drive upload start', res.status, (await res.text()).slice(0, 300));
-    if (res.status === 403) throw new HttpError(409, 'Google từ chối quyền tải lên. Admin cần kết nối lại Google Drive.', 'DRIVE_WRITE_NOT_CONNECTED');
-    throw new HttpError(502, 'Google Drive đang lỗi. Thử lại sau.');
+    const text = (await res.text()).slice(0, 600);
+    console.error('drive upload start', res.status, text);
+    let reason = '';
+    try { reason = JSON.parse(text).error?.errors?.[0]?.reason || ''; } catch { /* không phải JSON */ }
+    if (reason === 'storageQuotaExceeded') throw new HttpError(409, 'Google Drive của tài khoản đã kết nối hết dung lượng.');
+    if (res.status === 403) {
+      throw new HttpError(409, `Google từ chối quyền tải lên (${reason || 'không rõ lý do'}). Admin cần kết nối lại Google Drive.`, 'DRIVE_WRITE_NOT_CONNECTED');
+    }
+    throw new HttpError(502, `Google Drive đang lỗi (${res.status}${reason ? ' ' + reason : ''}). Thử lại sau.`);
   }
   return { uploadUrl };
 }

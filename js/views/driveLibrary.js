@@ -87,6 +87,10 @@ function notConnectedHtml(message) {
 
 export async function renderDriveLibrary(folderId) {
   const root = document.getElementById('view-root');
+  // Nút Tải lên luôn hiện với Admin và Designer. Nếu thư viện chưa có quyền ghi thì
+  // bấm vào sẽ được hướng dẫn cấp quyền, thay vì không thấy nút đâu.
+  const role = getCurrentProfile()?.role;
+  const mayUpload = role === 'admin' || role === 'designer';
   root.innerHTML = `
     <div class="page-header">
       <div>
@@ -97,9 +101,8 @@ export async function renderDriveLibrary(folderId) {
     <div class="filters">
       <input type="text" id="lib-q" placeholder="Tìm theo tên trong thư mục này…" />
       <button class="btn" id="lib-refresh" type="button">Làm mới</button>
-      <button class="btn btn-primary" id="lib-upload" type="button" style="display:none">⬆️ Tải lên</button>
+      ${mayUpload ? '<button class="btn btn-primary" id="lib-upload" type="button">⬆️ Tải lên</button>' : ''}
       <input type="file" id="lib-file-input" multiple style="display:none" />
-      <button class="btn" id="lib-grant" type="button" style="display:none" title="Thư viện mới chỉ có quyền đọc. Bấm để cấp thêm quyền tải file lên.">Cấp quyền tải lên</button>
       <span class="muted" id="lib-count"></span>
     </div>
     <div id="lib-body"><div class="empty-state">Đang tải từ Google Drive…</div></div>
@@ -113,12 +116,12 @@ export async function renderDriveLibrary(folderId) {
 
   const uploadBtn = root.querySelector('#lib-upload');
   const fileInput = root.querySelector('#lib-file-input');
-  const grantBtn = root.querySelector('#lib-grant');
 
   const folders = [];
   const files = [];
   let nextPageToken = null;
   let canUpload = false;
+  let loaded = false;
 
   // Đưa Admin sang trang cấp quyền của Google.
   async function connect(button) {
@@ -137,7 +140,7 @@ export async function renderDriveLibrary(folderId) {
   async function uploadFiles(list) {
     const picked = [...list];
     if (!picked.length || !canUpload) return;
-    uploadBtn.disabled = true;
+    if (uploadBtn) uploadBtn.disabled = true;
     let done = 0;
     const failed = [];
     for (const file of picked) {
@@ -149,7 +152,7 @@ export async function renderDriveLibrary(folderId) {
       }
     }
     if (!stillHere()) return;
-    uploadBtn.disabled = false;
+    if (uploadBtn) uploadBtn.disabled = false;
     toast(failed.length ? `Đã tải lên ${done}/${picked.length} file. Lỗi: ${failed.join('; ')}` : `Đã tải lên ${done} file.`);
     if (done) load();
   }
@@ -203,9 +206,8 @@ export async function renderDriveLibrary(folderId) {
       files.splice(0, files.length, ...page.files);
       nextPageToken = page.nextPageToken;
       canUpload = !!page.canUpload;
+      loaded = true;
       root.querySelector('.filters').style.display = '';
-      uploadBtn.style.display = canUpload ? '' : 'none';
-      grantBtn.style.display = page.needsWriteAccess ? '' : 'none';
       pathEl.innerHTML = page.breadcrumb.map((crumb, i) => (i === page.breadcrumb.length - 1
         ? `<b>${escapeHtml(crumb.name)}</b>`
         : `<a class="lib-crumb" data-crumb="${i === 0 ? '' : escapeHtml(crumb.id)}">${escapeHtml(crumb.name)}</a>`)).join(' › ');
@@ -227,9 +229,13 @@ export async function renderDriveLibrary(folderId) {
     }
   }
 
-  uploadBtn.addEventListener('click', () => fileInput.click());
+  uploadBtn?.addEventListener('click', () => {
+    if (!loaded) return;
+    if (canUpload) { fileInput.click(); return; }
+    if (role !== 'admin') { toast('Thư viện chưa được cấp quyền tải lên. Nhờ Admin mở trang này và bấm "Tải lên" một lần.'); return; }
+    if (confirm('Thư viện mới chỉ có quyền đọc Google Drive.\n\nBấm OK để sang trang Google cấp thêm quyền tải lên: chọn đúng tài khoản như lần trước và tích ô cho phép xem và sửa file Google Drive.')) connect(uploadBtn);
+  });
   fileInput.addEventListener('change', () => { uploadFiles(fileInput.files); fileInput.value = ''; });
-  grantBtn.addEventListener('click', () => connect(grantBtn));
   // Kéo file từ máy thả vào trang cũng tải lên thư mục đang mở.
   body.addEventListener('dragover', (e) => { if (canUpload) e.preventDefault(); });
   body.addEventListener('drop', (e) => {

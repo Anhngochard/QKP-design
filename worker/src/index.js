@@ -402,6 +402,177 @@ async function driveToken(env) {
   return { access_token: accessToken, expires_in: expiresIn };
 }
 
+// ---------- thư viện Drive ----------
+// Trang "Thư viện Drive" cần đọc cả thư mục và file được tạo tay trong Drive, mà
+// quyền drive.file của token upload không thấy được. Quyền đọc (drive.readonly)
+// được Admin cấp riêng một lần và chỉ nằm ở Worker: trình duyệt không bao giờ nhận
+// token này, và Worker chỉ trả về nội dung bên trong thư mục "Design Files".
+
+const DRIVE_ROOT_FOLDER_ID = '1-G0dGt0B9YFCkSFTrMJxV1FeGFFIZV31'; // "QKP Design Files"
+const LIBRARY_FOLDER_NAME = 'Design Files';
+const DRIVE_FOLDER_MIME = 'application/vnd.google-apps.folder';
+const DRIVE_READ_SCOPE = 'https://www.googleapis.com/auth/drive.readonly';
+const DRIVE_ID = /^[\w-]{10,100}$/;
+const LIBRARY_MAX_DEPTH = 12;
+
+async function getSetting(env, key) {
+  return (await env.DB.prepare('select value from app_settings where key = ?').bind(key).first())?.value ?? null;
+}
+async function setSetting(env, key, value) {
+  await env.DB.prepare(
+    'insert into app_settings (key, value, updated_at) values (?, ?, ?) on conflict(key) do update set value = excluded.value, updated_at = excluded.updated_at',
+  ).bind(key, value, nowIso()).run();
+}
+
+function appOrigins(env) {
+  return String(env.ALLOWED_ORIGINS || '').split(',').map((s) => s.trim()).filter(Boolean);
+}
+
+// Admin bấm "Kết nối": trả về link trang cấp quyền của Google.
+async function driveReadConnect(request, env) {
+  const { returnTo } = await readJson(request);
+  let back;
+  try { back = new URL(returnTo); } catch { throw new HttpError(400, 'Thiếu returnTo.'); }
+  const isLocal = /^(localhost|127\.0\.0\.1)$/.test(back.hostname) && back.protocol === 'http:';
+  if (!isLocal && !appOrigins(env).includes(back.origin)) throw new HttpError(400, 'returnTo không hợp lệ.');
+  if (!env.GOOGLE_OAUTH_CLIENT_ID) throw new HttpError(500, 'Chưa cấu hình GOOGLE_OAUTH_CLIENT_ID.');
+
+  const state = b64url(crypto.getRandomValues(new Uint8Array(24)));
+  await setSetting(env, 'drive_read_state', JSON.stringify({
+    hash: await sha256(state), expires: Date.now() + 10 * 60_000, returnTo: `${back.origin}${back.pathname}`,
+  }));
+  const redirectUri = `${new URL(request.url).origin}/auth/drive-read/callback`;
+  const url = `https://accounts.google.com/o/oauth2/v2/auth?${new URLSearchParams({
+    client_id: env.GOOGLE_OAUTH_CLIENT_ID, redirect_uri: redirectUri, response_type: 'code',
+    scope: DRIVE_READ_SCOPE, access_type: 'offline', prompt: 'consent', state,
+  })}`;
+  return { url, redirectUri };
+}
+
+const textPage = (message, status = 400) => new Response(message, { status, headers: { 'Content-Type': 'text/plain; charset=utf-8' } });
+
+// Google gọi lại sau khi Admin đồng ý. Không có phiên đăng nhập ở đây; "state" chứng
+// minh yêu cầu này bắt đầu từ một Admin trong vòng 10 phút trước.
+async function driveReadCallback(request, env) {
+  const url = new URL(request.url);
+  const saved = JSON.parse((await getSetting(env, 'drive_read_state')) || 'null');
+  const state = url.searchParams.get('state') || '';
+  if (!saved || saved.expires < Date.now() || !(await safeEqual(await sha256(state), saved.hash))) {
+    return textPage('Yêu cầu kết nối đã hết hạn. Quay lại app và bấm "Kết nối Google Drive" lần nữa.');
+  }
+  await env.DB.prepare("delete from app_settings where key = 'drive_read_state'").run();
+  const code = url.searchParams.get('code');
+  if (!code) return textPage('Bạn chưa đồng ý cấp quyền nên chưa kết nối được. Quay lại app để thử lại.');
+
+  const res = await fetch('https://oauth2.googleapis.com/token', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({
+      code, client_id: env.GOOGLE_OAUTH_CLIENT_ID, client_secret: env.GOOGLE_OAUTH_CLIENT_SECRET,
+      redirect_uri: `${url.origin}/auth/drive-read/callback`, grant_type: 'authorization_code',
+    }),
+  });
+  const token = await res.json().catch(() => ({}));
+  if (!res.ok || !token.refresh_token) return textPage('Google không cấp quyền. Quay lại app để thử lại.', 502);
+  if (!String(token.scope || '').split(' ').includes(DRIVE_READ_SCOPE)) {
+    return textPage('Bạn chưa tích ô cho phép xem file Google Drive. Quay lại app, kết nối lại và tích ô đó.');
+  }
+  // Phải đúng tài khoản Google đang giữ thư mục của app.
+  const check = await fetch(`https://www.googleapis.com/drive/v3/files/${DRIVE_ROOT_FOLDER_ID}?fields=id`, {
+    headers: { Authorization: `Bearer ${token.access_token}` },
+  });
+  if (!check.ok) return textPage('Tài khoản Google vừa chọn không thấy thư mục "QKP Design Files". Hãy kết nối lại bằng tài khoản đang giữ thư mục đó.');
+
+  await setSetting(env, 'drive_read_refresh_token', token.refresh_token);
+  driveReadCache = null;
+  return new Response(null, { status: 302, headers: { Location: `${saved.returnTo}#/drive-library` } });
+}
+
+let driveReadCache = null; // { token, expires } — sống theo từng máy chủ Worker
+let libraryRootId = null;
+
+async function driveReadToken(env) {
+  if (driveReadCache && driveReadCache.expires > Date.now() + 60_000) return driveReadCache.token;
+  const refreshToken = await getSetting(env, 'drive_read_refresh_token');
+  if (!refreshToken) throw new HttpError(409, 'Chưa kết nối quyền đọc Google Drive.', 'DRIVE_NOT_CONNECTED');
+  const res = await fetch('https://oauth2.googleapis.com/token', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({
+      client_id: env.GOOGLE_OAUTH_CLIENT_ID, client_secret: env.GOOGLE_OAUTH_CLIENT_SECRET,
+      refresh_token: refreshToken, grant_type: 'refresh_token',
+    }),
+  });
+  if (!res.ok) throw new HttpError(409, 'Quyền đọc Google Drive đã hết hạn hoặc bị thu hồi. Admin cần kết nối lại.', 'DRIVE_NOT_CONNECTED');
+  const data = await res.json();
+  driveReadCache = { token: data.access_token, expires: Date.now() + (data.expires_in || 3600) * 1000 };
+  return driveReadCache.token;
+}
+
+async function driveGet(env, path) {
+  const res = await fetch(`https://www.googleapis.com/drive/v3/${path}`, { headers: { Authorization: `Bearer ${await driveReadToken(env)}` } });
+  if (res.status === 404) throw new HttpError(404, 'Không tìm thấy thư mục này trên Drive.');
+  if (!res.ok) {
+    console.error('drive', res.status, (await res.text()).slice(0, 300));
+    throw new HttpError(502, 'Google Drive đang lỗi. Thử lại sau.');
+  }
+  return res.json();
+}
+
+async function libraryRoot(env) {
+  if (libraryRootId) return libraryRootId;
+  const q = `'${DRIVE_ROOT_FOLDER_ID}' in parents and name = '${LIBRARY_FOLDER_NAME}' and mimeType = '${DRIVE_FOLDER_MIME}' and trashed = false`;
+  const data = await driveGet(env, `files?q=${encodeURIComponent(q)}&orderBy=createdTime&pageSize=1&fields=files(id)`);
+  libraryRootId = data.files?.[0]?.id || null;
+  if (!libraryRootId) throw new HttpError(404, `Chưa có thư mục "${LIBRARY_FOLDER_NAME}" trên Drive.`);
+  return libraryRootId;
+}
+
+// Đường đi từ "Design Files" xuống thư mục được hỏi. Ném 403 nếu thư mục đó không
+// nằm bên trong "Design Files": người dùng không được dùng API này để xem chỗ khác.
+async function libraryPath(env, folderId, rootId) {
+  const path = [];
+  let id = folderId;
+  for (let depth = 0; depth < LIBRARY_MAX_DEPTH; depth++) {
+    if (id === rootId) return [{ id: rootId, name: LIBRARY_FOLDER_NAME }, ...path];
+    const file = await driveGet(env, `files/${id}?fields=id,name,mimeType,parents,trashed`);
+    if (file.mimeType !== DRIVE_FOLDER_MIME || file.trashed || !file.parents?.length) break;
+    path.unshift({ id: file.id, name: file.name });
+    [id] = file.parents;
+  }
+  throw new HttpError(403, 'Thư mục này không nằm trong thư viện.');
+}
+
+async function driveLibrary(env, url) {
+  const rootId = await libraryRoot(env);
+  const folderId = url.searchParams.get('folder') || rootId;
+  if (!DRIVE_ID.test(folderId)) throw new HttpError(400, 'Mã thư mục không hợp lệ.');
+  const breadcrumb = await libraryPath(env, folderId, rootId);
+
+  const pageToken = url.searchParams.get('pageToken') || '';
+  const query = new URLSearchParams({
+    q: `'${folderId}' in parents and trashed = false`,
+    orderBy: 'folder,name_natural',
+    pageSize: '200',
+    fields: 'nextPageToken,files(id,name,mimeType,size,modifiedTime,thumbnailLink,webViewLink,imageMediaMetadata(width,height))',
+  });
+  if (pageToken) query.set('pageToken', pageToken);
+  const data = await driveGet(env, `files?${query}`);
+  const folders = [];
+  const files = [];
+  for (const f of data.files || []) {
+    if (f.mimeType === DRIVE_FOLDER_MIME) folders.push({ id: f.id, name: f.name, modifiedTime: f.modifiedTime });
+    else {
+      files.push({
+        id: f.id, name: f.name, mimeType: f.mimeType, size: Number(f.size) || 0, modifiedTime: f.modifiedTime,
+        thumbnail: f.thumbnailLink || null, viewUrl: f.webViewLink || `https://drive.google.com/file/d/${f.id}/view`,
+        width: f.imageMediaMetadata?.width || null, height: f.imageMediaMetadata?.height || null,
+      });
+    }
+  }
+  return { breadcrumb, folders, files, nextPageToken: data.nextPageToken || null };
+}
+
 // ---------- link rút gọn ----------
 
 function randomCode(length = 7) {
@@ -500,6 +671,8 @@ async function handle(request, env) {
     return { ok: true };
   }
 
+  if (route === 'GET /auth/drive-read/callback') return driveReadCallback(request, env);
+
   if (route === 'POST /admin/import') {
     await requireSetupToken(request, env);
     return importRows(request, env);
@@ -522,8 +695,14 @@ async function handle(request, env) {
     throw new HttpError(404, 'Không có đường dẫn này.');
   }
 
+  if (route === 'POST /api/drive-library/connect') {
+    await requireAdmin(request, env);
+    return driveReadConnect(request, env);
+  }
+
   await requireActive(request, env);
   if (route === 'POST /api/drive-token') return driveToken(env);
+  if (route === 'GET /api/drive-library') return driveLibrary(env, url);
   if (route === 'POST /api/shortlink') return createShortLink(request, env);
 
   const table = parts[1];

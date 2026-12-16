@@ -8,6 +8,7 @@ import { renderColors } from './views/colors.js';
 import { renderPeople } from './views/people.js';
 import { renderAccounts } from './views/accounts.js';
 import { renderOrganizeDrive } from './views/organizeDrive.js';
+import { renderDriveLibrary } from './views/driveLibrary.js';
 import { openUploadDesignModal } from './views/uploadDesign.js';
 import { renderLogin } from './views/login.js';
 import { getSessionAndProfile, signOut } from './lib/auth.js';
@@ -32,7 +33,8 @@ function updateSidebarActive() {
   document.querySelectorAll('.nav-item[data-route]').forEach((el) => {
     const target = el.dataset.route;
     const isDesignDetail = hash.startsWith('/design/') && target === '/designs';
-    el.classList.toggle('active', hash === target || isDesignDetail);
+    const isLibraryFolder = hash.startsWith('/drive-library/') && target === '/drive-library';
+    el.classList.toggle('active', hash === target || isDesignDetail || isLibraryFolder);
   });
 }
 
@@ -88,6 +90,8 @@ function registerRoutes() {
   route('/sellers', async () => { await renderPeople('sellers'); updateSidebarActive(); });
   route('/designers', async () => { await renderPeople('designers'); updateSidebarActive(); });
   route('/accounts', async () => { await renderAccounts(); updateSidebarActive(); });
+  route('/drive-library', async () => { await renderDriveLibrary(); updateSidebarActive(); });
+  route('/drive-library/:id', async ({ id }) => { await renderDriveLibrary(id); updateSidebarActive(); });
   route('/organize-drive', async () => { await renderOrganizeDrive(); updateSidebarActive(); });
 }
 

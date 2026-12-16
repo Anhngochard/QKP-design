@@ -403,15 +403,19 @@ async function driveToken(env) {
 }
 
 // ---------- thư viện Drive ----------
-// Trang "Thư viện Drive" cần đọc cả thư mục và file được tạo tay trong Drive, mà
-// quyền drive.file của token upload không thấy được. Quyền đọc (drive.readonly)
-// được Admin cấp riêng một lần và chỉ nằm ở Worker: trình duyệt không bao giờ nhận
-// token này, và Worker chỉ trả về nội dung bên trong thư mục "Design Files".
+// Trang "Thư viện Drive" cần đọc và tải lên cả những thư mục được tạo tay trong
+// Drive, mà quyền drive.file của token upload không thấy được. Admin cấp quyền
+// Drive đầy đủ riêng một lần và nó chỉ nằm ở Worker: trình duyệt không bao giờ nhận
+// token này. Worker chỉ dùng nó cho hai việc, đều giới hạn bên trong thư mục
+// "Design Files": liệt kê nội dung, và mở một phiên tải lên cho đúng một file mới.
 
 const DRIVE_ROOT_FOLDER_ID = '1-G0dGt0B9YFCkSFTrMJxV1FeGFFIZV31'; // "QKP Design Files"
 const LIBRARY_FOLDER_NAME = 'Design Files';
 const DRIVE_FOLDER_MIME = 'application/vnd.google-apps.folder';
-const DRIVE_READ_SCOPE = 'https://www.googleapis.com/auth/drive.readonly';
+const DRIVE_READ_SCOPE = 'https://www.googleapis.com/auth/drive.readonly'; // lần kết nối đầu chỉ xin quyền này
+const DRIVE_WRITE_SCOPE = 'https://www.googleapis.com/auth/drive';
+const LIBRARY_UPLOAD_ROLES = ['admin', 'designer'];
+const LIBRARY_UPLOAD_MAX_BYTES = 500 * 1024 * 1024;
 const DRIVE_ID = /^[\w-]{10,100}$/;
 const LIBRARY_MAX_DEPTH = 12;
 
@@ -444,7 +448,7 @@ async function driveReadConnect(request, env) {
   const redirectUri = `${new URL(request.url).origin}/auth/drive-read/callback`;
   const url = `https://accounts.google.com/o/oauth2/v2/auth?${new URLSearchParams({
     client_id: env.GOOGLE_OAUTH_CLIENT_ID, redirect_uri: redirectUri, response_type: 'code',
-    scope: DRIVE_READ_SCOPE, access_type: 'offline', prompt: 'consent', state,
+    scope: DRIVE_WRITE_SCOPE, access_type: 'offline', prompt: 'consent', state,
   })}`;
   return { url, redirectUri };
 }
@@ -474,8 +478,8 @@ async function driveReadCallback(request, env) {
   });
   const token = await res.json().catch(() => ({}));
   if (!res.ok || !token.refresh_token) return textPage('Google không cấp quyền. Quay lại app để thử lại.', 502);
-  if (!String(token.scope || '').split(' ').includes(DRIVE_READ_SCOPE)) {
-    return textPage('Bạn chưa tích ô cho phép xem file Google Drive. Quay lại app, kết nối lại và tích ô đó.');
+  if (!String(token.scope || '').split(' ').includes(DRIVE_WRITE_SCOPE)) {
+    return textPage('Bạn chưa tích ô cho phép xem và sửa file Google Drive. Quay lại app, kết nối lại và tích ô đó.');
   }
   // Phải đúng tài khoản Google đang giữ thư mục của app.
   const check = await fetch(`https://www.googleapis.com/drive/v3/files/${DRIVE_ROOT_FOLDER_ID}?fields=id`, {
@@ -484,6 +488,7 @@ async function driveReadCallback(request, env) {
   if (!check.ok) return textPage('Tài khoản Google vừa chọn không thấy thư mục "QKP Design Files". Hãy kết nối lại bằng tài khoản đang giữ thư mục đó.');
 
   await setSetting(env, 'drive_read_refresh_token', token.refresh_token);
+  await setSetting(env, 'drive_library_scope', DRIVE_WRITE_SCOPE);
   driveReadCache = null;
   return new Response(null, { status: 302, headers: { Location: `${saved.returnTo}#/drive-library` } });
 }
@@ -543,7 +548,54 @@ async function libraryPath(env, folderId, rootId) {
   throw new HttpError(403, 'Thư mục này không nằm trong thư viện.');
 }
 
-async function driveLibrary(env, url) {
+// Quyền ghi chỉ có sau khi Admin kết nối lại với quyền đầy đủ; lần kết nối đầu
+// (chỉ đọc) không ghi lại dòng cài đặt này.
+async function libraryCanWrite(env) {
+  return (await getSetting(env, 'drive_library_scope')) === DRIVE_WRITE_SCOPE;
+}
+
+// Mở một phiên tải lên của Google cho đúng một file mới trong thư mục được chọn, rồi
+// đưa địa chỉ phiên đó cho trình duyệt để nó gửi thẳng file lên Google. Địa chỉ này
+// chỉ dùng được cho file đó, không đọc hay sửa được gì khác trong Drive.
+async function libraryUploadStart(request, env, user) {
+  if (!LIBRARY_UPLOAD_ROLES.includes(user.role)) throw new HttpError(403, 'Chỉ Admin và Designer mới tải file lên thư viện được.');
+  if (!(await libraryCanWrite(env))) throw new HttpError(409, 'Chưa cấp quyền tải lên Google Drive.', 'DRIVE_WRITE_NOT_CONNECTED');
+  const body = await readJson(request);
+  const name = String(body.name || '').trim();
+  const size = Number(body.size);
+  const mimeType = /^[\w.+-]+\/[\w.+-]+$/.test(body.mimeType || '') ? body.mimeType : 'application/octet-stream';
+  if (!name || name.length > 200 || /[\u0000-\u001f\/\\]/.test(name)) throw new HttpError(400, 'Tên file không hợp lệ.');
+  if (!Number.isInteger(size) || size <= 0) throw new HttpError(400, 'File trống hoặc thiếu dung lượng.');
+  if (size > LIBRARY_UPLOAD_MAX_BYTES) throw new HttpError(400, 'File lớn hơn 500 MB.');
+
+  const rootId = await libraryRoot(env);
+  const folderId = body.folder || rootId;
+  if (!DRIVE_ID.test(folderId)) throw new HttpError(400, 'Mã thư mục không hợp lệ.');
+  await libraryPath(env, folderId, rootId);
+
+  // Google chỉ cho trình duyệt gửi file tới phiên này nếu lúc mở phiên có ghi rõ
+  // trang nào sẽ gửi (Origin).
+  const origin = request.headers.get('Origin') || '';
+  const headers = {
+    Authorization: `Bearer ${await driveReadToken(env)}`,
+    'Content-Type': 'application/json; charset=UTF-8',
+    'X-Upload-Content-Type': mimeType,
+    'X-Upload-Content-Length': String(size),
+  };
+  if (origin) headers.Origin = origin;
+  const res = await fetch('https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&fields=id,name', {
+    method: 'POST', headers, body: JSON.stringify({ name, parents: [folderId] }),
+  });
+  const uploadUrl = res.headers.get('Location');
+  if (!res.ok || !uploadUrl) {
+    console.error('drive upload start', res.status, (await res.text()).slice(0, 300));
+    if (res.status === 403) throw new HttpError(409, 'Google từ chối quyền tải lên. Admin cần kết nối lại Google Drive.', 'DRIVE_WRITE_NOT_CONNECTED');
+    throw new HttpError(502, 'Google Drive đang lỗi. Thử lại sau.');
+  }
+  return { uploadUrl };
+}
+
+async function driveLibrary(env, url, user) {
   const rootId = await libraryRoot(env);
   const folderId = url.searchParams.get('folder') || rootId;
   if (!DRIVE_ID.test(folderId)) throw new HttpError(400, 'Mã thư mục không hợp lệ.');
@@ -570,7 +622,13 @@ async function driveLibrary(env, url) {
       });
     }
   }
-  return { breadcrumb, folders, files, nextPageToken: data.nextPageToken || null };
+  const canWrite = await libraryCanWrite(env);
+  return {
+    breadcrumb, folders, files, nextPageToken: data.nextPageToken || null,
+    canUpload: canWrite && LIBRARY_UPLOAD_ROLES.includes(user.role),
+    // Admin thấy nút cấp thêm quyền khi thư viện mới chỉ có quyền đọc.
+    needsWriteAccess: !canWrite && user.role === 'admin',
+  };
 }
 
 // ---------- link rút gọn ----------
@@ -700,9 +758,10 @@ async function handle(request, env) {
     return driveReadConnect(request, env);
   }
 
-  await requireActive(request, env);
+  const user = await requireActive(request, env);
   if (route === 'POST /api/drive-token') return driveToken(env);
-  if (route === 'GET /api/drive-library') return driveLibrary(env, url);
+  if (route === 'GET /api/drive-library') return driveLibrary(env, url, user);
+  if (route === 'POST /api/drive-library/upload') return libraryUploadStart(request, env, user);
   if (route === 'POST /api/shortlink') return createShortLink(request, env);
 
   const table = parts[1];

@@ -77,7 +77,7 @@ async function getAccessToken() {
 // ---- Khung tiến độ upload (góc dưới bên phải) ----
 // Trước đây lúc upload màn hình không hiện gì nên trông như app bị đơ.
 
-function progressRow(file) {
+export function progressRow(file) {
   let panel = document.getElementById('upload-progress');
   if (!panel) {
     panel = document.createElement('div');

@@ -138,6 +138,15 @@ async function boot() {
 // người dùng. GitHub Pages đặt Last-Modified của index.html bằng giờ triển khai,
 // nên giờ đó đổi nghĩa là có bản mới: hiện thanh báo kèm nút tải lại.
 function watchForUpdates() {
+  // Mốc thời gian của bản mà tab này đang chạy (GitHub Pages gắn cùng một mốc cho mọi
+  // file của một lần cập nhật). Hiện ở cuối menu để nhìn là biết tab đang ở bản nào.
+  const docTime = Date.parse(document.lastModified) || 0;
+  const two = (n) => String(n).padStart(2, '0');
+  const label = document.getElementById('app-version');
+  if (label && docTime) {
+    const d = new Date(docTime);
+    label.textContent = `Bản ${two(d.getHours())}:${two(d.getMinutes())} ${two(d.getDate())}/${two(d.getMonth() + 1)}`;
+  }
   let loadedVersion = null;
   let lastCheck = 0;
   const check = async () => {
@@ -147,8 +156,11 @@ function watchForUpdates() {
       const res = await fetch(`index.html?v=${Date.now()}`, { method: 'HEAD', cache: 'no-store' });
       const version = res.ok && res.headers.get('last-modified');
       if (!version) return;
-      if (!loadedVersion) { loadedVersion = version; return; }
-      if (version === loadedVersion) return;
+      if (!loadedVersion) {
+        loadedVersion = version;
+        // Ngay lúc mở: nếu trang được giao là bản cũ hơn bản đang có trên máy chủ thì báo luôn.
+        if (!(docTime && Date.parse(version) - docTime > 2000)) return;
+      } else if (version === loadedVersion) return;
       const banner = document.createElement('div');
       banner.id = 'update-banner';
       banner.innerHTML = 'App vừa có bản cập nhật. <button type="button" class="btn btn-primary">Tải lại</button>';

@@ -102,6 +102,7 @@ export async function renderDriveLibrary(folderId) {
       <input type="text" id="lib-q" placeholder="Tìm theo tên trong thư mục này…" />
       <button class="btn" id="lib-refresh" type="button">Làm mới</button>
       ${mayUpload ? '<button class="btn btn-primary" id="lib-upload" type="button">⬆️ Tải lên</button>' : ''}
+      ${mayUpload ? '<button class="btn" id="lib-new-folder" type="button">📁 Tạo thư mục</button>' : ''}
       <input type="file" id="lib-file-input" multiple style="display:none" />
       <span class="muted" id="lib-count"></span>
     </div>
@@ -234,6 +235,24 @@ export async function renderDriveLibrary(folderId) {
     if (canUpload) { fileInput.click(); return; }
     if (role !== 'admin') { toast('Thư viện chưa được cấp quyền tải lên. Nhờ Admin mở trang này và bấm "Tải lên" một lần.'); return; }
     if (confirm('Thư viện mới chỉ có quyền đọc Google Drive.\n\nBấm OK để sang trang Google cấp thêm quyền tải lên: chọn đúng tài khoản như lần trước và tích ô cho phép xem và sửa file Google Drive.')) connect(uploadBtn);
+  });
+  // Tạo thư mục con ngay trong thư mục đang mở.
+  const newFolderBtn = root.querySelector('#lib-new-folder');
+  newFolderBtn?.addEventListener('click', async () => {
+    if (!loaded) return;
+    if (!canUpload) { uploadBtn.click(); return; } // cùng hướng dẫn cấp quyền như nút Tải lên
+    const name = (prompt('Tên thư mục mới:') || '').trim();
+    if (!name) return;
+    newFolderBtn.disabled = true;
+    try {
+      const made = await api('/api/drive-library/folder', { method: 'POST', body: { folder: folderId || undefined, name } });
+      toast(`Đã tạo thư mục "${made.name}".`);
+      await load();
+    } catch (err) {
+      toast(err.message || 'Không tạo được thư mục.');
+    } finally {
+      newFolderBtn.disabled = false;
+    }
   });
   fileInput.addEventListener('change', () => { uploadFiles(fileInput.files); fileInput.value = ''; });
   // Kéo file từ máy thả vào trang cũng tải lên thư mục đang mở.

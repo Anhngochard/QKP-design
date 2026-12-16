@@ -610,6 +610,43 @@ async function libraryUploadStart(request, env, user) {
   return { uploadUrl };
 }
 
+// Tạo một thư mục con bên trong thư viện (mọi vai trò được tải lên đều tạo được).
+async function libraryCreateFolder(request, env, user) {
+  if (!LIBRARY_UPLOAD_ROLES.includes(user.role)) throw new HttpError(403, 'Tài khoản này không được tạo thư mục trong thư viện.');
+  if (!(await libraryCanWrite(env))) throw new HttpError(409, 'Chưa cấp quyền ghi Google Drive.', 'DRIVE_WRITE_NOT_CONNECTED');
+  const body = await readJson(request);
+  const name = String(body.name || '').trim();
+  if (!name || name.length > 100 || /[\u0000-\u001f\/\\]/.test(name)) throw new HttpError(400, 'Tên thư mục không hợp lệ (tối đa 100 ký tự, không chứa / hoặc \\).');
+
+  const rootId = await libraryRoot(env);
+  const folderId = body.folder || rootId;
+  if (!DRIVE_ID.test(folderId)) throw new HttpError(400, 'Mã thư mục không hợp lệ.');
+  await libraryPath(env, folderId, rootId);
+
+  // Drive cho phép hai thư mục trùng tên trong cùng một chỗ; ở đây thì không, để khỏi nhầm.
+  const q = `'${folderId}' in parents and name = '${name.replace(/\\/g, '\\\\').replace(/'/g, "\\'")}' and mimeType = '${DRIVE_FOLDER_MIME}' and trashed = false`;
+  const existing = await driveGet(env, `files?q=${encodeURIComponent(q)}&fields=files(id)&pageSize=1`);
+  if (existing.files?.length) throw new HttpError(409, 'Đã có thư mục tên này ở đây.');
+
+  const create = async () => fetch('https://www.googleapis.com/drive/v3/files?fields=id,name', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${await driveReadToken(env)}`, 'Content-Type': 'application/json; charset=UTF-8' },
+    body: JSON.stringify({ name, mimeType: DRIVE_FOLDER_MIME, parents: [folderId] }),
+  });
+  let res = await create();
+  if (res.status === 401 || res.status === 403) { driveReadCache = null; res = await create(); }
+  if (!res.ok) {
+    const text = (await res.text()).slice(0, 600);
+    console.error('drive create folder', res.status, text);
+    let reason = '';
+    try { reason = JSON.parse(text).error?.errors?.[0]?.reason || ''; } catch { /* không phải JSON */ }
+    if (res.status === 403) throw new HttpError(409, `Google từ chối tạo thư mục (${reason || 'không rõ lý do'}).`);
+    throw new HttpError(502, `Google Drive đang lỗi (${res.status}${reason ? ' ' + reason : ''}). Thử lại sau.`);
+  }
+  const made = await res.json();
+  return { id: made.id, name: made.name };
+}
+
 async function driveLibrary(env, url, user) {
   const rootId = await libraryRoot(env);
   const folderId = url.searchParams.get('folder') || rootId;
@@ -777,6 +814,7 @@ async function handle(request, env) {
   if (route === 'POST /api/drive-token') return driveToken(env);
   if (route === 'GET /api/drive-library') return driveLibrary(env, url, user);
   if (route === 'POST /api/drive-library/upload') return libraryUploadStart(request, env, user);
+  if (route === 'POST /api/drive-library/folder') return libraryCreateFolder(request, env, user);
   if (route === 'POST /api/shortlink') return createShortLink(request, env);
 
   const table = parts[1];

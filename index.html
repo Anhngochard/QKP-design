@@ -74,6 +74,16 @@
         sessionStorage.setItem('sw-reloaded', '1');
         location.reload();
       });
+      // Cmd/Ctrl+Shift+R (tải lại "cứng") bỏ qua service worker, nên trang có thể nhận
+      // file cũ mà GitHub còn giữ ~10 phút sau mỗi lần cập nhật. Khi thấy trang đang chạy
+      // ngoài service worker thì tự tải lại thường một lần để lấy đúng bản mới.
+      navigator.serviceWorker.ready.then(() => {
+        if (navigator.serviceWorker.controller) return;
+        const last = Number(sessionStorage.getItem('sw-uncontrolled-reload') || 0);
+        if (Date.now() - last < 15000) return;
+        sessionStorage.setItem('sw-uncontrolled-reload', String(Date.now()));
+        location.reload();
+      });
     }
   </script>
 </body>

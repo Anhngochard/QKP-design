@@ -64,7 +64,44 @@
 
   <div id="modal-root"></div>
 
-  <script type="module" src="js/app.js"></script>
+  <script type="module">
+    // Khởi động app. Bình thường service worker (sw.js) lo việc luôn lấy file mới nhất.
+    // Khi trang chạy ngoài service worker (trình duyệt không hỗ trợ, tải lại cứng, lần
+    // mở đầu tiên) thì trình duyệt có thể dùng lại file cũ nó đã lưu tới 10 phút, nên
+    // ở đây tải lại từng file của app từ mạng trước rồi mới chạy.
+    const reloadedAt = Number(sessionStorage.getItem('stale-doc-reload') || 0);
+    // Chính trang này có phải bản mới nhất không? Nếu không thì tải lại một lần.
+    fetch(`index.html?v=${Date.now()}`, { method: 'HEAD', cache: 'no-store' }).then((res) => {
+      const live = Date.parse(res.headers.get('last-modified') || '');
+      const mine = Date.parse(document.lastModified);
+      if (res.ok && live && mine && live - mine > 2000 && Date.now() - reloadedAt > 60000) {
+        sessionStorage.setItem('stale-doc-reload', String(Date.now()));
+        location.reload();
+      }
+    }).catch(() => {});
+
+    if (!navigator.serviceWorker?.controller) {
+      try {
+        const seen = new Set();
+        const warm = async (url) => {
+          if (seen.has(url)) return;
+          seen.add(url);
+          const res = await fetch(url, { cache: 'reload' });
+          if (!res.ok || !url.endsWith('.js')) return;
+          const text = await res.text();
+          const deps = [...text.matchAll(/(?:\bfrom|\bimport)\s*\(?\s*['"](\.{1,2}\/[^'"]+)['"]/g)].map((m) => new URL(m[1], url).href);
+          await Promise.all(deps.map(warm));
+        };
+        const sheet = document.querySelector('link[rel="stylesheet"]');
+        await Promise.race([
+          Promise.all([warm(new URL('js/app.js', location.href).href), sheet ? warm(sheet.href) : null]),
+          new Promise((resolve) => setTimeout(resolve, 8000)),
+        ]);
+        if (sheet) sheet.href = `${sheet.getAttribute('href').split('?')[0]}?v=${Date.now()}`; // áp lại CSS mới
+      } catch { /* mất mạng: cứ chạy bằng những gì đang có */ }
+    }
+    import('./js/app.js');
+  </script>
   <script>
     if ('serviceWorker' in navigator) {
       navigator.serviceWorker.register('sw.js');

@@ -175,16 +175,25 @@ export async function renderDriveLibrary(folderId) {
     } else {
       body.innerHTML = `
         ${shownFolders.length ? `<div class="lib-folders">${shownFolders.map((f) => `
-          <a class="lib-folder" data-folder="${escapeHtml(f.id)}" title="${escapeHtml(f.name)}"><span class="icon">📁</span><span class="lib-folder-name">${escapeHtml(f.name)}</span></a>`).join('')}</div>` : ''}
+          <a class="lib-folder" data-folder="${escapeHtml(f.id)}" title="${escapeHtml(f.name)}"><span class="icon">📁</span><span class="lib-folder-name">${escapeHtml(f.name)}</span>${mayUpload ? '<button type="button" class="lib-folder-del" title="Xoá thư mục" aria-label="Xoá thư mục">🗑️</button>' : ''}</a>`).join('')}</div>` : ''}
         ${shownFiles.length ? `<div class="lib-files">${shownFiles.map(fileCardHtml).join('')}</div>` : ''}
         ${nextPageToken ? '<div style="margin-top:16px"><button class="btn" id="lib-more" type="button">Tải thêm</button></div>' : ''}
       `;
       body.querySelectorAll('[data-folder]').forEach((el) => linkTo(el, `/drive-library/${el.dataset.folder}`));
       if (mayUpload) {
-        body.querySelectorAll('[data-folder]').forEach((el) => el.addEventListener('contextmenu', (e) => {
-          e.preventDefault();
-          openFolderMenu(e.clientX, e.clientY, folders.find((f) => f.id === el.dataset.folder));
-        }));
+        body.querySelectorAll('[data-folder]').forEach((el) => {
+          const folder = folders.find((f) => f.id === el.dataset.folder);
+          el.addEventListener('contextmenu', (e) => {
+            e.preventDefault();
+            openFolderMenu(e.clientX, e.clientY, folder);
+          });
+          // Nút thùng rác trên thẻ: bấm vào thì xoá, không mở thư mục.
+          el.querySelector('.lib-folder-del')?.addEventListener('click', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            if (folder) deleteFolder(folder);
+          });
+        });
       }
       body.querySelector('#lib-more')?.addEventListener('click', loadMore);
     }

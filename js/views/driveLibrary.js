@@ -180,6 +180,12 @@ export async function renderDriveLibrary(folderId) {
         ${nextPageToken ? '<div style="margin-top:16px"><button class="btn" id="lib-more" type="button">Tải thêm</button></div>' : ''}
       `;
       body.querySelectorAll('[data-folder]').forEach((el) => linkTo(el, `/drive-library/${el.dataset.folder}`));
+      if (mayUpload) {
+        body.querySelectorAll('[data-folder]').forEach((el) => el.addEventListener('contextmenu', (e) => {
+          e.preventDefault();
+          openFolderMenu(e.clientX, e.clientY, folders.find((f) => f.id === el.dataset.folder));
+        }));
+      }
       body.querySelector('#lib-more')?.addEventListener('click', loadMore);
     }
   }
@@ -236,6 +242,42 @@ export async function renderDriveLibrary(folderId) {
     if (role !== 'admin') { toast('Thư viện chưa được cấp quyền tải lên. Nhờ Admin mở trang này và bấm "Tải lên" một lần.'); return; }
     if (confirm('Thư viện mới chỉ có quyền đọc Google Drive.\n\nBấm OK để sang trang Google cấp thêm quyền tải lên: chọn đúng tài khoản như lần trước và tích ô cho phép xem và sửa file Google Drive.')) connect(uploadBtn);
   });
+  // Chuột phải vào một thư mục: menu nhỏ có mục Xoá.
+  function closeFolderMenu() { document.getElementById('lib-menu')?.remove(); }
+  function openFolderMenu(x, y, folder) {
+    closeFolderMenu();
+    if (!folder) return;
+    const menu = document.createElement('div');
+    menu.id = 'lib-menu';
+    menu.className = 'lib-menu';
+    menu.innerHTML = '<button type="button" class="danger">🗑️ Xoá thư mục</button>';
+    document.body.appendChild(menu);
+    menu.style.left = `${Math.min(x, window.innerWidth - menu.offsetWidth - 8)}px`;
+    menu.style.top = `${Math.min(y, window.innerHeight - menu.offsetHeight - 8)}px`;
+    menu.querySelector('button').addEventListener('click', () => { closeFolderMenu(); deleteFolder(folder); });
+    // Bấm ra ngoài, cuộn, hoặc nhấn Esc thì đóng menu.
+    setTimeout(() => {
+      const close = (e) => {
+        if (e.type === 'keydown' && e.key !== 'Escape') return;
+        if (e.type === 'mousedown' && menu.contains(e.target)) return;
+        closeFolderMenu();
+        ['mousedown', 'keydown', 'scroll', 'hashchange'].forEach((t) => window.removeEventListener(t, close, true));
+      };
+      ['mousedown', 'keydown', 'scroll', 'hashchange'].forEach((t) => window.addEventListener(t, close, true));
+    }, 0);
+  }
+  async function deleteFolder(folder) {
+    if (!canUpload) { uploadBtn.click(); return; } // cùng hướng dẫn cấp quyền như nút Tải lên
+    if (!confirm(`Xoá thư mục "${folder.name}"?\n\nThư mục sẽ vào thùng rác của Google Drive và khôi phục được trong 30 ngày.`)) return;
+    try {
+      const gone = await api('/api/drive-library/folder/delete', { method: 'POST', body: { id: folder.id } });
+      toast(`Đã xoá thư mục "${gone.name}".`);
+      await load();
+    } catch (err) {
+      toast(err.message || 'Không xoá được thư mục.');
+    }
+  }
+
   // Tạo thư mục con ngay trong thư mục đang mở.
   const newFolderBtn = root.querySelector('#lib-new-folder');
   newFolderBtn?.addEventListener('click', async () => {

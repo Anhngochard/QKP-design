@@ -647,6 +647,44 @@ async function libraryCreateFolder(request, env, user) {
   return { id: made.id, name: made.name };
 }
 
+// Xoá một thư mục con của thư viện: chuyển vào thùng rác của Google Drive (khôi phục
+// được trong 30 ngày), không xoá vĩnh viễn. Thư mục trống thì ai được tải lên cũng xoá
+// được; thư mục còn file hoặc thư mục con thì chỉ Admin, để một cú bấm nhầm không làm
+// mất cả kho file.
+async function libraryDeleteFolder(request, env, user) {
+  if (!LIBRARY_UPLOAD_ROLES.includes(user.role)) throw new HttpError(403, 'Tài khoản này không được xoá thư mục trong thư viện.');
+  if (!(await libraryCanWrite(env))) throw new HttpError(409, 'Chưa cấp quyền ghi Google Drive.', 'DRIVE_WRITE_NOT_CONNECTED');
+  const body = await readJson(request);
+  const folderId = String(body.id || '');
+  if (!DRIVE_ID.test(folderId)) throw new HttpError(400, 'Mã thư mục không hợp lệ.');
+  const rootId = await libraryRoot(env);
+  if (folderId === rootId) throw new HttpError(403, 'Không xoá được thư mục gốc của thư viện.');
+  const path = await libraryPath(env, folderId, rootId);
+  const name = path[path.length - 1].name;
+
+  const inside = await driveGet(env, `files?q=${encodeURIComponent(`'${folderId}' in parents and trashed = false`)}&fields=files(id)&pageSize=1`);
+  if (inside.files?.length && user.role !== 'admin') {
+    throw new HttpError(409, `Thư mục "${name}" còn file bên trong nên chỉ Admin xoá được.`, 'FOLDER_NOT_EMPTY');
+  }
+
+  const trash = async () => fetch(`https://www.googleapis.com/drive/v3/files/${folderId}?fields=id`, {
+    method: 'PATCH',
+    headers: { Authorization: `Bearer ${await driveReadToken(env)}`, 'Content-Type': 'application/json; charset=UTF-8' },
+    body: JSON.stringify({ trashed: true }),
+  });
+  let res = await trash();
+  if (res.status === 401 || res.status === 403) { driveReadCache = null; res = await trash(); }
+  if (!res.ok) {
+    const text = (await res.text()).slice(0, 600);
+    console.error('drive trash folder', res.status, text);
+    let reason = '';
+    try { reason = JSON.parse(text).error?.errors?.[0]?.reason || ''; } catch { /* không phải JSON */ }
+    if (res.status === 403) throw new HttpError(409, `Google từ chối xoá thư mục này (${reason || 'không rõ lý do'}). Thường là vì thư mục do tài khoản Google khác tạo.`);
+    throw new HttpError(502, `Google Drive đang lỗi (${res.status}${reason ? ' ' + reason : ''}). Thử lại sau.`);
+  }
+  return { id: folderId, name, hadContent: Boolean(inside.files?.length) };
+}
+
 async function driveLibrary(env, url, user) {
   const rootId = await libraryRoot(env);
   const folderId = url.searchParams.get('folder') || rootId;
@@ -815,6 +853,7 @@ async function handle(request, env) {
   if (route === 'GET /api/drive-library') return driveLibrary(env, url, user);
   if (route === 'POST /api/drive-library/upload') return libraryUploadStart(request, env, user);
   if (route === 'POST /api/drive-library/folder') return libraryCreateFolder(request, env, user);
+  if (route === 'POST /api/drive-library/folder/delete') return libraryDeleteFolder(request, env, user);
   if (route === 'POST /api/shortlink') return createShortLink(request, env);
 
   const table = parts[1];
